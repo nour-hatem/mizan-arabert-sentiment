@@ -81,6 +81,8 @@ This file records every assumption or implementation choice that is **not** expl
 - The paper's development split counts are 482 / 550 / 223, while this project's frozen validation split counts are 462 / 575 / 218. This difference can affect the reported validation metrics.
 - The paper comparison uses the published validation accuracy of 74.98% and weighted F1 of 74.90%. The report gives absolute differences in percentage points. Its rough one-standard-error reference uses the binomial standard error for accuracy at 1,255 validation examples; the same threshold is only a scale reference for weighted F1, which is not binomial.
 - Aggregation reads validation histories only. The notebook does not perform held-out evaluation.
+- Seed 43 epochs 1 to 8 ran on CPU (its config.json recorded device cpu). After resuming on a Colab Tesla T4, epochs 9 and 10 ran on GPU. Before the resume, the resolved.device field in config.json was edited by hand from cpu to cuda, and the original snapshot was kept as config.cpu_original.json in the same folder. Restoring the RNG state does not make a CPU-to-GPU resume equivalent to an uninterrupted run, so seed 43 is not directly comparable to a single-device run.
+- Seed 44 was trained on the Colab T4 GPU. The device of seed 42 was not recorded because it has no config.json.
 
 ## Phase E: enhancement screening
 
@@ -98,3 +100,6 @@ The following are project decisions for this screening protocol; they are not cl
 - The initial comparison uses one seed and cannot estimate candidate-specific seed variance. Phase D standard deviations provide a noise scale, not a guarantee of significance.
 - GPU runs may not be bit-identical across repetitions because some kernels remain non-deterministic.
 - Only validation histories are read for selection and reporting. The held-out test CSV is never read or referenced.
+- All five first-run candidate configs recorded device cuda. A later commit moved the loss module to the training device so that class weights live on the same device as the logits; it does not change any computation.
+- The histories of layerwise_lr_decay and richer_head were truncated when the Colab Drive filled up during the first run, so those two candidates are rerun from scratch on GPU. Numbers that were only seen in the first-run console log are not used in the screening.
+- A candidate counts as complete when its history has exactly epochs 1 to 10 and checkpoint_best.pt exists.
