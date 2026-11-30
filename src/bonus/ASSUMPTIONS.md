@@ -103,3 +103,11 @@ The following are project decisions for this screening protocol; they are not cl
 - All five first-run candidate configs recorded device cuda. A later commit moved the loss module to the training device so that class weights live on the same device as the logits; it does not change any computation.
 - The histories of layerwise_lr_decay and richer_head were truncated when the Colab Drive filled up during the first run, so those two candidates are rerun from scratch on GPU. Numbers that were only seen in the first-run console log are not used in the screening.
 - A candidate counts as complete when its history has exactly epochs 1 to 10 and checkpoint_best.pt exists.
+
+## Phase E rerun — top two candidates on seeds 43 and 44
+
+- The rerun covers `richer_head` and `mean_pooling`, the two leading candidates from the seed-42 screening. Each is run independently with seeds 43 and 44, for four runs total, using the same model, data, optimizer, training, and validation settings as its seed-42 candidate.
+- The rerun report uses each run's best validation macro F-PN epoch (ties go to the earliest epoch) and epoch 10 as the last view. It reports accuracy, weighted F1, and macro F-PN for each seed and their mean and sample standard deviation (`ddof=1`). For each candidate mean and view, it also reports the gain over the baseline mean in units of the corresponding baseline across-seed sample standard deviation.
+- A candidate is selected only if its mean macro F-PN beats the baseline mean by more than the baseline across-seed sample standard deviation in both the best and last views, and its macro F-PN is higher than baseline for every seed in both views. Otherwise its status is `no_reliable_gain`.
+- The seed-43 baseline run used mixed hardware: epochs 1 to 8 ran on CPU and epochs 9 and 10 ran on GPU. Before resuming, `config.json` was hand-edited from `cpu` to `cuda`; the original was retained as `config.cpu_original.json`. The effect of this hardware change is unmeasured, so seed 43 does not have uniform hardware across its epochs.
+- Reporting reads the seven baseline/candidate `history.csv` files only. The held-out `test.csv` is not read.
