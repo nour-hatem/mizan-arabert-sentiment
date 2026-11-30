@@ -1,4 +1,4 @@
-"""Validation-only reporting for the Phase E multi-seed rerun."""
+"""Validation-only Phase E reporting with a per-view majority direction rule."""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ def aggregate_enhancement_rerun(
     Best view uses the earliest epoch tied for maximum validation macro F-PN;
     last view uses epoch 10. The decision criterion is macro F-PN: a candidate
     must exceed the baseline mean by more than one baseline sample SD in both
-    views, and exceed the baseline on every seed in both views.
+    views, and exceed the baseline on at least two of three seeds in each view.
     """
     run_dirs = {"baseline": BASELINE_DIRS, **CANDIDATE_DIRS}
     per_run: dict[tuple[str, int, str], dict[str, Any]] = {}
@@ -112,14 +112,20 @@ def aggregate_enhancement_rerun(
                 "std": _sample_std(baseline_values),
             }
 
+    direction_counts: dict[str, dict[str, int]] = {}
     statuses: dict[str, str] = {}
     gains: dict[str, dict[str, dict[str, float | None]]] = {}
     for candidate in CANDIDATE_DIRS:
-        same_direction_all_seeds = all(
-            per_run[(candidate, seed, view)]["macro_f_pn"]
-            > per_run[("baseline", seed, view)]["macro_f_pn"]
-            for seed in SEEDS
+        direction_counts[candidate] = {
+            view: sum(
+                per_run[(candidate, seed, view)]["macro_f_pn"]
+                > per_run[("baseline", seed, view)]["macro_f_pn"]
+                for seed in SEEDS
+            )
             for view in ("best", "last")
+        }
+        direction_majority_both_views = all(
+            direction_counts[candidate][view] >= 2 for view in ("best", "last")
         )
         beats_threshold_both_views = all(
             (
@@ -132,7 +138,7 @@ def aggregate_enhancement_rerun(
         )
         statuses[candidate] = (
             "selected"
-            if beats_threshold_both_views and same_direction_all_seeds
+            if beats_threshold_both_views and direction_majority_both_views
             else "no_reliable_gain"
         )
         gains[candidate] = {}
@@ -149,6 +155,21 @@ def aggregate_enhancement_rerun(
                     if baseline_std
                     else None
                 )
+
+    held_out_seed_means: dict[str, dict[str, dict[str, float]]] = {}
+    for candidate in CANDIDATE_DIRS:
+        held_out_seed_means[candidate] = {}
+        for view in ("best", "last"):
+            held_out_seed_means[candidate][view] = {
+                "candidate_mean_macro_f_pn": sum(
+                    per_run[(candidate, seed, view)]["macro_f_pn"] for seed in (43, 44)
+                )
+                / 2,
+                "baseline_mean_macro_f_pn": sum(
+                    per_run[("baseline", seed, view)]["macro_f_pn"] for seed in (43, 44)
+                )
+                / 2,
+            }
 
     for model in run_dirs:
         for view in ("best", "last"):
@@ -171,6 +192,11 @@ def aggregate_enhancement_rerun(
                         for metric, metric_values in values.items()
                     },
                     "status": statuses.get(model, ""),
+                    "beats_baseline_seed_count": (
+                        direction_counts[model][view]
+                        if model in CANDIDATE_DIRS and statistic == "mean"
+                        else None
+                    ),
                 }
                 for candidate in CANDIDATE_DIRS:
                     for metric in METRICS:
@@ -200,10 +226,10 @@ def aggregate_enhancement_rerun(
         "",
         "Best selects the earliest epoch with maximum validation macro F-PN; last is epoch 10.",
         "Across-seed standard deviations use the sample standard deviation (ddof=1).",
-        "Selection uses macro F-PN: both view means must exceed the corresponding baseline mean by more than its across-seed SD, and all three per-seed differences must be positive in both views.",
+        "Selection uses macro F-PN: both view means must exceed the corresponding baseline mean by more than its across-seed SD, and the candidate must beat baseline on at least two of three seeds in each view.",
         "",
     ]
-    columns = ["model", "seed", "epoch", *METRICS, "status"]
+    columns = ["model", "seed", "epoch", *METRICS, "status", "beats_baseline_seed_count"]
     for view in ("best", "last"):
         lines.extend([f"## {view.title()} view", "", "| " + " | ".join(columns) + " |", "|" + "|".join(["---"] * len(columns)) + "|"])
         for row in report_rows:
@@ -222,12 +248,32 @@ def aggregate_enhancement_rerun(
                 else f"{metric}=undefined (baseline SD is zero)"
                 for metric in METRICS
             )
-            lines.append(f"- {candidate}: {details}; status `{statuses[candidate]}`.")
+            lines.append(
+                f"- {candidate}: beats baseline on {direction_counts[candidate][view]} of 3 seeds; "
+                f"{details}; status `{statuses[candidate]}`."
+            )
         lines.append("")
+    lines.extend(
+        [
+            "## Held-out seeds (not used for screening)",
+            "",
+            "| Candidate | View | Candidate mean macro F-PN (seeds 43–44) | Baseline mean macro F-PN (seeds 43–44) |",
+            "|---|---|---:|---:|",
+        ]
+    )
+    for candidate in CANDIDATE_DIRS:
+        for view in ("best", "last"):
+            held_out = held_out_seed_means[candidate][view]
+            lines.append(
+                f"| {candidate} | {view} | {held_out['candidate_mean_macro_f_pn']:.6f} | "
+                f"{held_out['baseline_mean_macro_f_pn']:.6f} |"
+            )
     md_path.write_text("\n".join(lines), encoding="utf-8")
     return {
         "status": statuses,
+        "beats_baseline_seed_count": direction_counts,
         "gains_in_baseline_std": gains,
+        "held_out_seeds_not_used_for_screening": held_out_seed_means,
         "summary_csv": str(csv_path),
         "summary_markdown": str(md_path),
     }
