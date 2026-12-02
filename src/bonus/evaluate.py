@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import tempfile
 from typing import Any
 
 import numpy as np
@@ -197,3 +199,62 @@ def evaluate_test_once(
         encoding="utf-8",
     )
     return metrics
+
+
+def evaluate_test_once_with_predictions(
+    model: torch.nn.Module,
+    tokenizer: Any,
+    test_csv: str | Path,
+    run_dir: str | Path,
+    *,
+    batch_size: int,
+    max_length: int,
+    device: str | torch.device,
+) -> tuple[dict[str, Any], pd.DataFrame]:
+    """Evaluate the held-out test CSV once and save per-example predictions.
+
+    Metrics and predictions are collected in the same pass because the test set
+    cannot be read a second time, and paired analysis needs per-example predictions.
+    The exclusive marker is created before reading, so a failed attempt still counts.
+    """
+    run_dir = Path(run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    marker_path = run_dir / "test_evaluation.json"
+    try:
+        with marker_path.open("x", encoding="utf-8") as marker:
+            json.dump({"status": "started", "test_csv": str(test_csv)}, marker)
+    except FileExistsError as exc:
+        raise RuntimeError(f"Test evaluation was already attempted for this run: {run_dir}") from exc
+
+    metrics, predictions = evaluate_model_on_csv_with_predictions(
+        model,
+        tokenizer,
+        test_csv,
+        batch_size=batch_size,
+        max_length=max_length,
+        device=device,
+    )
+    predictions_path = run_dir / "test_predictions.csv"
+    file_descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{predictions_path.name}.", suffix=".tmp", dir=predictions_path.parent
+    )
+    os.close(file_descriptor)
+    temporary_path = Path(temporary_name)
+    try:
+        predictions.to_csv(temporary_path, index=False)
+        os.replace(temporary_path, predictions_path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+    marker_path.write_text(
+        json.dumps(
+            {
+                "status": "complete",
+                "metrics": metrics,
+                "predictions_file": predictions_path.name,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return metrics, predictions
