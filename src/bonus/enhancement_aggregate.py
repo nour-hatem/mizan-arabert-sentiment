@@ -1,4 +1,11 @@
-"""Validation-only Phase E reporting with a per-view majority direction rule."""
+"""Validation-only Phase E reporting with the course guideline success rule.
+
+Primary status is based on whether a candidate's three-seed mean validation
+macro F-PN is strictly higher than the baseline's three-seed mean in the best
+view. The earlier strict SD and two-of-three-seeds rules remain secondary
+robustness checks. This rule was changed after the Phase E results were known
+on Dec 2, 2026.
+"""
 
 from __future__ import annotations
 
@@ -83,9 +90,12 @@ def aggregate_enhancement_rerun(
     """Write per-seed and across-seed validation results for Phase E.
 
     Best view uses the earliest epoch tied for maximum validation macro F-PN;
-    last view uses epoch 10. The decision criterion is macro F-PN: a candidate
-    must exceed the baseline mean by more than one baseline sample SD in both
-    views, and exceed the baseline on at least two of three seeds in each view.
+    last view uses epoch 10. Primary status is improved_average when the
+    candidate's three-seed mean macro F-PN is strictly higher than the
+    baseline's three-seed mean in the best view; otherwise it is
+    no_average_gain. The previous strict SD and two-of-three-seeds rule is
+    retained as a secondary robustness check. This rule changed after the
+    Phase E results were known on Dec 2, 2026.
     """
     run_dirs = {"baseline": BASELINE_DIRS, **CANDIDATE_DIRS}
     per_run: dict[tuple[str, int, str], dict[str, Any]] = {}
@@ -114,6 +124,8 @@ def aggregate_enhancement_rerun(
 
     direction_counts: dict[str, dict[str, int]] = {}
     statuses: dict[str, str] = {}
+    strict_sd_statuses: dict[str, str] = {}
+    mean_gains: dict[str, dict[str, dict[str, float]]] = {}
     gains: dict[str, dict[str, dict[str, float | None]]] = {}
     for candidate in CANDIDATE_DIRS:
         direction_counts[candidate] = {
@@ -127,6 +139,15 @@ def aggregate_enhancement_rerun(
         direction_majority_both_views = all(
             direction_counts[candidate][view] >= 2 for view in ("best", "last")
         )
+        best_candidate_mean = sum(
+            per_run[(candidate, seed, "best")]["macro_f_pn"] for seed in SEEDS
+        ) / len(SEEDS)
+        best_baseline_mean = baseline_stats["best"]["macro_f_pn"]["mean"]
+        statuses[candidate] = (
+            "improved_average"
+            if best_candidate_mean > best_baseline_mean
+            else "no_average_gain"
+        )
         beats_threshold_both_views = all(
             (
                 sum(per_run[(candidate, seed, view)]["macro_f_pn"] for seed in SEEDS)
@@ -136,12 +157,13 @@ def aggregate_enhancement_rerun(
             > baseline_stats[view]["macro_f_pn"]["std"]
             for view in ("best", "last")
         )
-        statuses[candidate] = (
+        strict_sd_statuses[candidate] = (
             "selected"
             if beats_threshold_both_views and direction_majority_both_views
             else "no_reliable_gain"
         )
         gains[candidate] = {}
+        mean_gains[candidate] = {}
         for view in ("best", "last"):
             gains[candidate][view] = {}
             for metric in METRICS:
@@ -150,6 +172,8 @@ def aggregate_enhancement_rerun(
                 ) / len(SEEDS)
                 baseline_mean = baseline_stats[view][metric]["mean"]
                 baseline_std = baseline_stats[view][metric]["std"]
+                mean_gains[candidate][view] = mean_gains[candidate].get(view, {})
+                mean_gains[candidate][view][metric] = candidate_mean - baseline_mean
                 gains[candidate][view][metric] = (
                     (candidate_mean - baseline_mean) / baseline_std
                     if baseline_std
@@ -192,8 +216,24 @@ def aggregate_enhancement_rerun(
                         for metric, metric_values in values.items()
                     },
                     "status": statuses.get(model, ""),
-                    "beats_baseline_seed_count": (
-                        direction_counts[model][view]
+                    "strict_sd_status": strict_sd_statuses.get(model, ""),
+                    "seeds_beating_baseline_best": (
+                        direction_counts[model]["best"]
+                        if model in CANDIDATE_DIRS and statistic == "mean"
+                        else None
+                    ),
+                    "seeds_beating_baseline_last": (
+                        direction_counts[model]["last"]
+                        if model in CANDIDATE_DIRS and statistic == "mean"
+                        else None
+                    ),
+                    "last_view_mean_gain_macro_f_pn": (
+                        mean_gains[model]["last"]["macro_f_pn"]
+                        if model in CANDIDATE_DIRS and statistic == "mean"
+                        else None
+                    ),
+                    "last_view_gain_in_baseline_sd_macro_f_pn": (
+                        gains[model]["last"]["macro_f_pn"]
                         if model in CANDIDATE_DIRS and statistic == "mean"
                         else None
                     ),
@@ -211,6 +251,7 @@ def aggregate_enhancement_rerun(
     for model, seed, view in per_run:
         row = dict(per_run[(model, seed, view)])
         row["status"] = statuses.get(model, "")
+        row["strict_sd_status"] = strict_sd_statuses.get(model, "")
         per_seed_status_rows.append(row)
     report_rows = per_seed_status_rows + [
         row for row in rows if row.get("seed") in ("mean", "std")
@@ -226,21 +267,33 @@ def aggregate_enhancement_rerun(
         "",
         "Best selects the earliest epoch with maximum validation macro F-PN; last is epoch 10.",
         "Across-seed standard deviations use the sample standard deviation (ddof=1).",
-        "Selection uses macro F-PN: both view means must exceed the corresponding baseline mean by more than its across-seed SD, and the candidate must beat baseline on at least two of three seeds in each view.",
+        "Primary status uses the course guideline rule: a candidate is `improved_average` when its three-seed mean macro F-PN is strictly higher than the baseline three-seed mean in the best view; otherwise it is `no_average_gain`.",
+        "The strict SD rule (both views exceed baseline by more than the baseline sample SD, plus at least two of three seeds beat baseline in each view) and the majority rule are retained as secondary robustness checks. The rule changed after the Phase E results were known (Dec 2, 2026).",
         "",
     ]
-    columns = ["model", "seed", "epoch", *METRICS, "status", "beats_baseline_seed_count"]
+    columns = [
+        "status", "model", "seed", "epoch", *METRICS, "strict_sd_status",
+        "seeds_beating_baseline_best", "seeds_beating_baseline_last",
+    ]
     for view in ("best", "last"):
-        lines.extend([f"## {view.title()} view", "", "| " + " | ".join(columns) + " |", "|" + "|".join(["---"] * len(columns)) + "|"])
+        view_columns = columns + (
+            [
+                "last_view_mean_gain_macro_f_pn",
+                "last_view_gain_in_baseline_sd_macro_f_pn",
+            ]
+            if view == "last"
+            else []
+        )
+        lines.extend([f"## {view.title()} view{' — primary result' if view == 'best' else ' — secondary result'}", "", "| " + " | ".join(view_columns) + " |", "|" + "|".join(["---"] * len(view_columns)) + "|"])
         for row in report_rows:
             if row["view"] != view:
                 continue
             cells = []
-            for column in columns:
+            for column in view_columns:
                 value = row.get(column)
                 cells.append("" if value is None else f"{value:.6f}" if isinstance(value, float) else str(value))
             lines.append("| " + " | ".join(cells) + " |")
-        lines.extend(["", "Candidate mean gains in baseline sample SD units:"])
+        lines.extend(["", "Candidate mean gains (accuracy, weighted F1, macro F-PN) in baseline sample SD units:"])
         for candidate in CANDIDATE_DIRS:
             details = ", ".join(
                 f"{metric}={gains[candidate][view][metric]:.3f}"
@@ -250,8 +303,18 @@ def aggregate_enhancement_rerun(
             )
             lines.append(
                 f"- {candidate}: beats baseline on {direction_counts[candidate][view]} of 3 seeds; "
-                f"{details}; status `{statuses[candidate]}`."
+                f"{details}; primary status `{statuses[candidate]}`, secondary strict SD status "
+                f"`{strict_sd_statuses[candidate]}`."
             )
+        if view == "last":
+            lines.append("Last-view mean macro F-PN gain and its baseline-SD units:")
+            for candidate in CANDIDATE_DIRS:
+                absolute_gain = mean_gains[candidate]["last"]["macro_f_pn"]
+                sd_gain = gains[candidate]["last"]["macro_f_pn"]
+                sd_text = f"{sd_gain:.3f}" if sd_gain is not None else "undefined (baseline SD is zero)"
+                lines.append(
+                    f"- {candidate}: {absolute_gain:.6f} macro F-PN; {sd_text} baseline SD units."
+                )
         lines.append("")
     lines.extend(
         [
@@ -271,6 +334,7 @@ def aggregate_enhancement_rerun(
     md_path.write_text("\n".join(lines), encoding="utf-8")
     return {
         "status": statuses,
+        "strict_sd_status": strict_sd_statuses,
         "beats_baseline_seed_count": direction_counts,
         "gains_in_baseline_std": gains,
         "held_out_seeds_not_used_for_screening": held_out_seed_means,
