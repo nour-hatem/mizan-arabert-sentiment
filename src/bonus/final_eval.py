@@ -106,19 +106,15 @@ def _load_run_configuration(project_root: Path, run: dict[str, Any]) -> tuple[di
         return yaml.safe_load(stream), {}
 
 
-def _evaluation_device(snapshot: dict[str, Any]) -> torch.device:
-    recorded = snapshot.get("resolved", {}).get("device")
-    if recorded and str(recorded).startswith("cuda") and torch.cuda.is_available():
-        return torch.device(recorded)
-    return torch.device("cpu")
+def _evaluation_device() -> torch.device:
+    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
 def _build_model_and_tokenizer(
     config: dict[str, Any],
-    snapshot: dict[str, Any],
+    evaluation_device: torch.device,
 ) -> tuple[torch.nn.Module, Any, torch.device]:
     model_config = config["model"]
-    device = _evaluation_device(snapshot)
     tokenizer = AutoTokenizer.from_pretrained(model_config["name"])
     bundle = build_model(
         model_config["name"],
@@ -129,7 +125,7 @@ def _build_model_and_tokenizer(
         loss_params=model_config.get("loss_params"),
         class_counts=[1] * int(model_config["num_labels"]),
     )
-    return bundle.model.to(device), tokenizer, device
+    return bundle.model.to(evaluation_device), tokenizer, evaluation_device
 
 
 def _best_history_row(history_path: Path) -> tuple[pd.DataFrame, int, float]:
@@ -151,11 +147,11 @@ def _best_history_row(history_path: Path) -> tuple[pd.DataFrame, int, float]:
 def _check_validation_predictions(
     project_root: Path,
     config: dict[str, Any],
-    snapshot: dict[str, Any],
     run_dir: Path,
     checkpoint: dict[str, Any],
     best_epoch: int,
     best_score: float,
+    evaluation_device: torch.device,
 ) -> dict[str, Any]:
     missing_fields = [key for key in ("epoch", "best_macro_f_pn") if key not in checkpoint]
     if "epoch" in checkpoint and int(checkpoint["epoch"]) != best_epoch:
@@ -168,7 +164,7 @@ def _check_validation_predictions(
     if not saved_predictions_path.is_file():
         raise FileNotFoundError(f"Validation predictions not found: {saved_predictions_path}")
 
-    model, tokenizer, device = _build_model_and_tokenizer(config, snapshot)
+    model, tokenizer, device = _build_model_and_tokenizer(config, evaluation_device)
     model.load_state_dict(checkpoint["model_state"])
     metrics, predictions = evaluate_model_on_csv_with_predictions(
         model,
@@ -227,45 +223,64 @@ def run_preflight(
 
     test_csv = project_root / TEST_CSV_RELATIVE_PATH
     test_hash = _sha256_file(test_csv)
+    evaluation_device = _evaluation_device()
     checked_runs: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
     for run in RUNS:
-        run_dir = _resolve_path(project_root, run["run_dir"])
-        if (run_dir / "test_evaluation.json").exists():
-            raise ValueError(f"Test evaluation marker already exists: {run_dir}")
-        history_path = run_dir / "history.csv"
-        _, best_epoch, best_score = _best_history_row(history_path)
-        checkpoint_path = run_dir / "checkpoint_best.pt"
-        if not checkpoint_path.is_file() or checkpoint_path.stat().st_size == 0:
-            raise ValueError(f"Best checkpoint is missing or empty: {checkpoint_path}")
-        checkpoint_hash = _sha256_file(checkpoint_path)
-        checkpoint = _load_checkpoint(checkpoint_path)
-        config, snapshot = _load_run_configuration(project_root, run)
-        validation_check = _check_validation_predictions(
-            project_root,
-            config,
-            snapshot,
-            run_dir,
-            checkpoint,
-            best_epoch,
-            best_score,
+        try:
+            run_dir = _resolve_path(project_root, run["run_dir"])
+            if (run_dir / "test_evaluation.json").exists():
+                raise ValueError(f"Test evaluation marker already exists: {run_dir}")
+            history_path = run_dir / "history.csv"
+            _, best_epoch, best_score = _best_history_row(history_path)
+            checkpoint_path = run_dir / "checkpoint_best.pt"
+            if not checkpoint_path.is_file() or checkpoint_path.stat().st_size == 0:
+                raise ValueError(f"Best checkpoint is missing or empty: {checkpoint_path}")
+            checkpoint_hash = _sha256_file(checkpoint_path)
+            checkpoint = _load_checkpoint(checkpoint_path)
+            config, snapshot = _load_run_configuration(project_root, run)
+            validation_check = _check_validation_predictions(
+                project_root,
+                config,
+                run_dir,
+                checkpoint,
+                best_epoch,
+                best_score,
+                evaluation_device,
+            )
+            checked_runs.append(
+                {
+                    "label": run["label"],
+                    "seed": run["seed"],
+                    "run_dir": run["run_dir"],
+                    "checkpoint_sha256": checkpoint_hash,
+                    "best_epoch": best_epoch,
+                    "best_validation_macro_f_pn": best_score,
+                    "run_git_commit": snapshot.get("git_commit_hash") or "unrecorded",
+                    "device": snapshot.get("resolved", {}).get("device") or "unrecorded",
+                    **validation_check,
+                }
+            )
+        except Exception as exc:
+            failures.append(
+                {
+                    "label": run["label"],
+                    "seed": run["seed"],
+                    "message": str(exc),
+                }
+            )
+
+    if failures:
+        details = "; ".join(
+            f"{failure['label']} seed {failure['seed']}: {failure['message']}"
+            for failure in failures
         )
-        checked_runs.append(
-            {
-                "label": run["label"],
-                "seed": run["seed"],
-                "run_dir": run["run_dir"],
-                "checkpoint_sha256": checkpoint_hash,
-                "best_epoch": best_epoch,
-                "best_validation_macro_f_pn": best_score,
-                "run_git_commit": snapshot.get("git_commit_hash") or "unrecorded",
-                "device": snapshot.get("resolved", {}).get("device") or "unrecorded",
-                **validation_check,
-            }
-        )
+        raise ValueError(f"Preflight failed for {len(failures)} run(s): {details}")
 
     manifest = {
         "status": "preflight_passed",
         "created_at_utc": _timestamp_utc(),
+        "evaluation_device": str(evaluation_device),
         "test_csv": str(TEST_CSV_RELATIVE_PATH),
         "test_csv_sha256": test_hash,
         "evaluation_code_git_commit": _git_output(project_root, "rev-parse", "HEAD"),
@@ -331,13 +346,22 @@ def _flat_metrics(metrics: dict[str, Any]) -> dict[str, float]:
     return flat
 
 
-def _write_summaries(output_path: Path, run_results: list[dict[str, Any]]) -> None:
+def _write_summaries(
+    output_path: Path,
+    run_results: list[dict[str, Any]],
+    evaluation_device: str,
+    evaluation_code_commit: str,
+    matches_manifest_commit: bool,
+) -> None:
     metric_columns = _metric_columns()
     csv_rows: list[dict[str, Any]] = []
     markdown = [
         "# Phase F final test evaluation",
         "",
         "**The test set is label-shifted relative to validation. No model or checkpoint was chosen using test results.**",
+        f"- Evaluation code commit: `{evaluation_code_commit}`",
+        f"- Commit matches the manifest evaluation code commit: `{str(matches_manifest_commit).lower()}`",
+        f"- Evaluation device: `{evaluation_device}`",
         "",
         "## Per-run metrics",
         "",
@@ -351,6 +375,7 @@ def _write_summaries(output_path: Path, run_results: list[dict[str, Any]]) -> No
                 "label": result["label"],
                 "seed": result["seed"],
                 "statistic": "run",
+                "evaluation_device": evaluation_device,
                 **flat,
                 "confusion_matrix": json.dumps(result["metrics"]["confusion_matrix"], separators=(",", ":")),
             }
@@ -386,6 +411,7 @@ def _write_summaries(output_path: Path, run_results: list[dict[str, Any]]) -> No
                     "label": label,
                     "seed": "",
                     "statistic": statistic,
+                    "evaluation_device": evaluation_device,
                     **aggregate,
                     "confusion_matrix": "",
                 }
@@ -414,6 +440,7 @@ def _write_summaries(output_path: Path, run_results: list[dict[str, Any]]) -> No
                 "label": label,
                 "seed": "",
                 "statistic": "summed_confusion_matrix",
+                "evaluation_device": evaluation_device,
                 "confusion_matrix": json.dumps(summed, separators=(",", ":")),
             }
         )
@@ -421,7 +448,7 @@ def _write_summaries(output_path: Path, run_results: list[dict[str, Any]]) -> No
 
     csv_path = output_path / "phase_f_test_summary.csv"
     markdown_path = output_path / "phase_f_test_summary.md"
-    columns = ["label", "seed", "statistic", *metric_columns, "confusion_matrix"]
+    columns = ["label", "seed", "statistic", "evaluation_device", *metric_columns, "confusion_matrix"]
     pd.DataFrame(csv_rows, columns=columns).to_csv(csv_path, index=False)
     markdown_path.write_text("\n".join(markdown).rstrip() + "\n", encoding="utf-8")
 
@@ -438,6 +465,9 @@ def run_final_evaluation(
         raise FileNotFoundError(f"Preflight manifest not found: {manifest_path}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     _verify_manifest_hashes(project_root, manifest)
+    evaluation_device = _evaluation_device()
+    evaluation_code_commit = _git_output(project_root, "rev-parse", "HEAD")
+    matches_manifest_commit = evaluation_code_commit == manifest.get("evaluation_code_git_commit")
     output_path.mkdir(parents=True, exist_ok=True)
     test_csv = project_root / TEST_CSV_RELATIVE_PATH
     run_results: list[dict[str, Any]] = []
@@ -446,7 +476,7 @@ def run_final_evaluation(
         config, snapshot = _load_run_configuration(project_root, run)
         checkpoint_path = run_dir / "checkpoint_best.pt"
         checkpoint = _load_checkpoint(checkpoint_path)
-        model, tokenizer, device = _build_model_and_tokenizer(config, snapshot)
+        model, tokenizer, device = _build_model_and_tokenizer(config, evaluation_device)
         model.load_state_dict(checkpoint["model_state"])
         metrics, _ = evaluate_test_once_with_predictions(
             model,
@@ -468,11 +498,25 @@ def run_final_evaluation(
             {
                 "label": run["label"],
                 "seed": run["seed"],
+                "evaluation_device": str(evaluation_device),
                 "metrics": metrics,
                 "predictions_file": prediction_name,
                 "metrics_file": metrics_name,
             }
         )
 
-    _write_summaries(output_path, run_results)
-    return {"status": "complete", "output_dir": str(output_path), "runs": run_results}
+    _write_summaries(
+        output_path,
+        run_results,
+        str(evaluation_device),
+        evaluation_code_commit,
+        matches_manifest_commit,
+    )
+    return {
+        "status": "complete",
+        "output_dir": str(output_path),
+        "evaluation_device": str(evaluation_device),
+        "evaluation_code_git_commit": evaluation_code_commit,
+        "matches_manifest_commit": matches_manifest_commit,
+        "runs": run_results,
+    }
