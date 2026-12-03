@@ -256,6 +256,9 @@ def aggregate_enhancement_rerun(
     report_rows = per_seed_status_rows + [
         row for row in rows if row.get("seed") in ("mean", "std")
     ]
+    for row in report_rows:
+        if row["view"] == "last":
+            row["status"] = ""
     csv_path = Path(summary_csv)
     md_path = Path(summary_markdown)
     csv_path.parent.mkdir(parents=True, exist_ok=True)
@@ -276,15 +279,31 @@ def aggregate_enhancement_rerun(
         "seeds_beating_baseline_best", "seeds_beating_baseline_last",
     ]
     for view in ("best", "last"):
-        view_columns = columns + (
-            [
+        view_columns = [
+            column for column in columns if not (view == "last" and column == "status")
+        ]
+        if view == "last":
+            view_columns.extend(
+                [
                 "last_view_mean_gain_macro_f_pn",
                 "last_view_gain_in_baseline_sd_macro_f_pn",
+                ]
+            )
+        view_heading = "Best view, primary result" if view == "best" else "Last view, secondary result"
+        lines.extend([f"## {view_heading}", ""])
+        if view == "last":
+            lines.extend(
+                [
+                    "The primary status is defined on the best view only. This table is a secondary view.",
+                    "",
+                ]
+            )
+        lines.extend(
+            [
+                "| " + " | ".join(view_columns) + " |",
+                "|" + "|".join(["---"] * len(view_columns)) + "|",
             ]
-            if view == "last"
-            else []
         )
-        lines.extend([f"## {view.title()} view{' — primary result' if view == 'best' else ' — secondary result'}", "", "| " + " | ".join(view_columns) + " |", "|" + "|".join(["---"] * len(view_columns)) + "|"])
         for row in report_rows:
             if row["view"] != view:
                 continue
@@ -320,7 +339,7 @@ def aggregate_enhancement_rerun(
         [
             "## Held-out seeds (not used for screening)",
             "",
-            "| Candidate | View | Candidate mean macro F-PN (seeds 43–44) | Baseline mean macro F-PN (seeds 43–44) |",
+            "| Candidate | View | Candidate mean macro F-PN (seeds 43 and 44) | Baseline mean macro F-PN (seeds 43 and 44) |",
             "|---|---|---:|---:|",
         ]
     )
