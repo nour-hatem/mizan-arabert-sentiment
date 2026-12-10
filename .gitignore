@@ -10,3 +10,5 @@ venv/
 .env
 .DS_Store
 wandb/
+results/arabert_model/ 
+results/arabert_model/ 
