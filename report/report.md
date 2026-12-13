@@ -169,3 +169,164 @@ Based on commits reachable on `main` (`eff293b` to `cf1c157`):
 - **`Abda11ah255`** (`TODO: full name`): Trained the `LSTM(64)` baseline on ArSAS and saved history and curves (`notebooks/train_baseline.ipynb`, `results/baseline_history.json`, `results/baseline_curves.png`; `2b56022`, `3c3647b`; model weights also on unmerged `origin/member3-baseline` `1963a94`).
 - **`Zako10`** (`TODO: full name`): Ran ArSAS test-set evaluation and generated metrics, predictions, confusion matrices, and ROC/PR curves (`notebooks/ArSAS_Evaluation.ipynb`, `results/baseline_lstm_model.keras`, `results/evaluation_metrics.json`, `results/test_predictions.csv`, `results/confusion_matrices.png`, `results/roc_pr_curves.png`; `2b9cf3e`).
 - **`omargaber` / `Omargabergad`** (`TODO: full name`): Built the Gradio demo app, demo screenshots, and initial `README.md` via PRs #2–#4 (`app/app.py`, `.gitignore`, `README.md`, `assets/demo_*.png`; `fde5410`–`cf1c157`).
+
+---
+
+## 8. Bonus Track: ArSarcasm-v2 Reproduction and Enhancement
+
+The bonus track asks a different question from the required ArSAS work: can the paper's ArSarcasm-v2 result be reproduced, and can simple enhancements beat our own reproduction baseline? Everything in §8.1–§8.7 is **ArSarcasm-v2 only**. The ArSAS enhancement notebook is kept separate in §8.8, and no ArSAS number is compared with an ArSarcasm-v2 number.
+
+### 8.1 Goal and scope
+
+- **Reproduction goal:** train `AraBERTv0.2-base` and `AraBERTv0.2-large` on the paper's ArSarcasm-v2 data using our frozen split and preprocessing, then compare validation and test metrics with Wadhawan (2021). The paper reports base and large validation results, but only a large-model test result; the paper has no base-model test numbers.
+- **Enhancement goal:** on top of our own base baseline, screen changes to pooling, classification head, loss, layer-wise learning rate, backbone, and preprocessing, then carry only the strongest candidate to a guarded test evaluation.
+- **Selection metric:** validation macro F-PN, `(F1_NEG + F1_POS) / 2`, matching the shared task's headline metric. Ties select the earliest epoch. Test labels were not to be used for training or model selection.
+- **Two separate workflows:** the Phase C–G reproduction/enhancement workflow (notebooks 01–08) and the later notebook 09 sentiment-enhancement workflow. Notebook 09 is reported separately because it reused the test set and used a different, more adaptive selection process.
+- **Sources:** `notebooks/bonus/01_eda.ipynb`–`09_sentiment_enhancement_colab.ipynb`; `configs/bonus/`; `src/bonus/ASSUMPTIONS.md`; `results/bonus/`; `results/bonus/enhancement/BONUS_FULL_REPORT.md`.
+
+### 8.2 Dataset and reference paper
+
+- **Paper:** Wadhawan, A. (2021), *AraBERT and Farasa Segmentation Based Approach For Sarcasm and Sentiment Detection in Arabic Tweets*, arXiv:2103.01679v1 — the same paper summarized in §1.
+- **Dataset:** ArSarcasm-v2, with `12,548` raw training tweets and `3,000` held-out test tweets. Raw schema: `tweet`, `sarcasm`, `sentiment`, `dialect`; label mapping `NEG = 0`, `NEU = 1`, `POS = 2`.
+- **Frozen project split:** stratified on sentiment only, seed `42`, 10% validation. The file does **not** retain sarcasm/dialect metadata; metadata was joined back from the raw training file only for descriptive analysis. Total split sizes match the paper, but class counts do not.
+
+| Split | NEG | NEU | POS | Total |
+|---|---:|---:|---:|---:|
+| Raw official training file | 4,621 (36.83%) | 5,747 (45.80%) | 2,180 (17.37%) | 12,548 |
+| Frozen train | 4,159 (36.828%) | 5,172 (45.798%) | 1,962 (17.374%) | 11,293 |
+| Frozen validation | 462 (36.813%) | 575 (45.817%) | 218 (17.371%) | 1,255 |
+
+The paper's own counts are train `4,139 / 5,197 / 1,957` and validation `482 / 550 / 223` (NEG / NEU / POS). The totals match ours, but the class counts differ by roughly 20–25 rows per class; the report treats the hypothesis that the paper did not stratify on sentiment as an inference, not a fact. Source: `configs/bonus/split.yaml`; `notebooks/bonus/01_eda.ipynb` and `02_preprocessing_split.ipynb` summary outputs; `src/bonus/ASSUMPTIONS.md`, Phase B; `results/bonus/enhancement/BONUS_FULL_REPORT.md` §2.
+
+- **Known data issues retained deliberately:** 16 exact duplicate full rows / 61 repeated tweets in raw train and 2 / 4 in raw test; 25 repeated raw training tweets spanning 50 rows with conflicting sentiment. In the frozen split, 56 duplicate train rows remain (11,237 unique texts among 11,293), 20 conflicting texts involve 40 train rows, 13 validation texts also occur in train, and 6 of those shared texts have different labels. No rows were dropped, to preserve the official training volume.
+- **Test label shift:** notebook 01 reports test sentiment `NEG 1,677 (55.90%)`, `NEU 748 (24.93%)`, `POS 575 (19.17%)`, a strong shift away from the training distribution. This is descriptive; no correction was applied before training.
+- **Sources:** `notebooks/bonus/01_eda.ipynb` summary/overlap cells; `src/bonus/ASSUMPTIONS.md`, Phase A–B; `results/bonus/enhancement/CONTEXT.md` §§6.6–6.7.
+
+### 8.3 Preprocessing, models, settings, and rules
+
+**Preprocessing.** The frozen pipeline `src/bonus/preprocessing.py::preprocess_text` performs HTML unescaping and conservative tag removal; removes emoticons, emoji, and unwanted invisible/control/private-use characters; replaces URLs, emails, and mentions with `[رابط]`, `[بريد]`, and `[مستخدم]`; strips tashkeel and tatweel; caps runs of more than two non-digit characters; selectively normalizes Arabic Presentation Forms with NFKC; replaces `/` with ` - `; inserts whitespace around Latin runs, Western digit runs, and brackets; and collapses whitespace. Notebook 02 reports `29/29` sanity checks passed and final `[UNK]` totals of `229` on train and `29` on validation. Farasa was **not** used because the selected `bert-base-arabertv02` checkpoint is not the paper's pre-segmented variant. The placeholder mapping, replacement order, whitespace rule, tashkeel/tatweel stripping, NFKC choice, and slash replacement are documented deviations from the paper's prose. Source: `src/bonus/preprocessing.py`; `src/bonus/ASSUMPTIONS.md`, Phase B; notebook 02 outputs.
+
+**Models and training.** Both reproduction models use `AutoModelForSequenceClassification` with the standard pooler/head and cross-entropy loss. Base is `aubmindlab/bert-base-arabertv02`; large is `aubmindlab/bert-large-arabertv02`. The Phase E configs use Adam (`lr = 1e-5`, `epsilon = 1e-8`), batch size `40` (base) / `4` (large), `max_length = 256`, `10` planned epochs, no weight decay, no scheduler, no warmup, and no mixed precision; the large notebook run adds gradient-norm clipping at `1.0`, which the paper does not mention. Seeds are `42`, `43`, and `44`; the paper does not specify a seed. Source: `configs/bonus/repro_arabertv02_base.yaml`, `repro_arabertv02_base_seeds.yaml`, `configs/bonus/enh_*.yaml`; `notebooks/bonus/04_train_repro_colab.ipynb` large cell; `src/bonus/ASSUMPTIONS.md`, Phase C–E.
+
+**Phase E candidate definitions.** Mean pooling averages the last hidden state over unmasked tokens and bypasses the pooler, with dropout `0.1` and a linear 3-class head. The richer head adds `Linear(256) → ReLU` on top of masked mean pooling, with dropout `0.1` before and after. Class-weighted CE uses inverse-frequency weights `N / (K * n_c)` from training labels only. Focal loss uses `gamma = 2.0`, no class weights, and a mean per-example loss. Layer-wise LR decay uses factor `0.9` from the top encoder layer down, with embeddings at `base_lr * 0.9^L`. Sources: `src/bonus/ASSUMPTIONS.md`, Phase E; `configs/bonus/enh_mean_pooling.yaml`–`enh_layerwise_lr_decay.yaml`.
+
+**Selection and decision rules.** Checkpoint selection is the highest validation macro-F-PN, earliest epoch on ties. Phase E initially used a strict rule (candidate mean must exceed baseline mean by more than the baseline across-seed SD in both best and last views, with all three seeds ahead). That rule was relaxed after the results were visible: on **Dec 1, 2026** the direction requirement became a 2-of-3 majority; on **Dec 2, 2026** the primary rule became "three-seed mean best-view macro-F-PN strictly exceeds the baseline three-seed mean." The original strict-SD test was retained only as a secondary check; both finalists are labelled `no_reliable_gain` by it. `mean_pooling` was selected over `richer_head` using held-out seeds 43/44 best-view means (`0.711082` vs `0.708966`, baseline `0.707494`). This was a judgment call made after the numbers were visible; the three-seed mean actually favours `richer_head` by `0.001`. Source: `src/bonus/ASSUMPTIONS.md`, Phase E rule history; `results/bonus/phase_e/phase_e_rerun_summary.md`.
+
+**Notebook 09 rule.** Notebook 09 staged a backbone/preprocessing screen, then technique screens, then confirmed only the base and the apparent winner on seeds 42/43/44. It ranks and early-stops on validation macro-F-PN, stopping a run after four epochs without improvement. Its test cell runs once and is explicitly described as a second use of the test set after Phase F. Source: `notebooks/bonus/09_sentiment_enhancement_colab.ipynb`; `results/bonus/enhancement/BONUS_FULL_REPORT.md` §§1, 5, 7.
+
+### 8.4 Reproduction results against the paper
+
+**Validation.** Values are three-seed means at each run's best validation macro-F-PN checkpoint.
+
+| Model | Seeds | Accuracy | Weighted F1 | Macro F-PN | Paper accuracy | Paper weighted F1 | Δ accuracy | Δ weighted F1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Our `AraBERTv0.2-base` | 42/43/44 | 74.50% | 74.49% | 70.86% | 74.98% | 74.90% | −0.48 pp | −0.41 pp |
+| Our `AraBERTv0.2-large` | 42/43/44 | 75.06% | 74.84% | 70.79% | 76.41% | 76.20% | −1.35 pp | −1.36 pp |
+
+The paper does not report macro-F-PN on validation, so no paper F-PN comparison is possible. The base reproduction is close to the paper on accuracy and weighted F1; the large reproduction is about 1.3–1.4 points lower on both. Source: `notebooks/bonus/04_train_repro_colab.ipynb`, cell 19 output (final three-seed table); paper values from `results/bonus/enhancement/baselines_validation.csv` and §1 above.
+
+**Test.** Values are three-seed means at the selected best-validation checkpoints.
+
+| Model | Seeds | Accuracy | Weighted F1 | Macro F-PN | Macro F1 (3-class) | Paper accuracy | Paper F-PN | Paper macro F1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Our `AraBERTv0.2-base` | 42/43/44 | 68.47% | 68.14% | 70.75% | 63.71% | — | — | — |
+| Our `AraBERTv0.2-large` | 42/43/44 | 70.49% | 69.40% | 73.04% | 64.86% | 69.83% | 72.55% | 65.31% |
+
+For the large model the project mean is `+0.66` points above the paper on accuracy and `+0.49` points above on F-PN, but `−0.45` points below on three-class macro F1. This is **not** a like-for-like win: the paper's test row is its submitted large model, our row is a three-seed mean on a different frozen split, the test distribution is label-shifted, and the project test set had already been used in earlier phases (see §8.7). The paper reports no base-model test result, so the base/test row cannot be compared with a paper base value. Source: `notebooks/bonus/04_train_repro_colab.ipynb`, cell 21 output; paper test values from `results/bonus/enhancement/baselines_test.csv` and §1.
+
+**Large-model instability and checkpoint handling.** In the notebook 04 large run, seed 44 was stable through epoch 4 (`validation macro-F-PN` `0.6808`, `0.6941`, `0.6881`, `0.6914`) and then diverged at epoch 5: train loss rose from `0.5210` to `0.5526`, and validation macro-F-PN collapsed to `0.0043`, remaining between `0.0000` and `0.0128` through epoch 10. The selected checkpoint was therefore epoch 2 (`0.6941`), not the last epoch. Seed 43's best large checkpoint was epoch 3 (`0.7173`); seed 42 was already complete when the final large rerun started. This is the main reason the large results are reported at best-validation checkpoints and why the last-epoch curve is not used. Source: `notebooks/bonus/04_train_repro_colab.ipynb`, cell 17 output; `src/bonus/ASSUMPTIONS.md` checkpoint rule.
+
+> **Source note.** The final large-model values above are the outputs saved in notebook 04 cells 19 and 21. The checked-in `results/bonus/enhancement/baselines_validation.csv` and `baselines_test.csv` were written by an earlier run and still contain the collapsed large-model values (validation F-PN `46.86`, test F-PN `47.61`). They were not overwritten after the rerun, so they must not be used as the final large-model table.
+
+### 8.5 Enhancement experiments and outcome
+
+**Phase E seed-42 screen.** All candidates used the same frozen data, split, preprocessing, optimizer, learning rate, batch size, and maximum length as the baseline.
+
+| Candidate | Best epoch | Accuracy | Weighted F1 | Macro F-PN | Change vs seed-42 baseline |
+|---|---:|---:|---:|---:|---:|
+| Baseline | 10 | 0.743426 | 0.743152 | 0.710815 | — |
+| Masked mean pooling | 3 | 0.749801 | 0.750330 | 0.720893 | +0.0101 |
+| Richer head | 3 | 0.751394 | 0.752316 | 0.728032 | +0.0172 |
+| Class-weighted CE | 6 | 0.744223 | 0.744492 | 0.712667 | +0.0019 |
+| Focal loss | 3 | 0.741036 | 0.741392 | 0.708715 | −0.0021 |
+| Layer-wise LR decay | 6 | 0.749801 | 0.748064 | 0.705905 | −0.0049 |
+
+Only mean pooling and the richer head advanced to seeds 43/44. The three single-seed losers were dropped after their seed-42 validation results were visible. Source: `results/bonus/phase_e/phase_e_rerun_summary.md`; `src/bonus/ASSUMPTIONS.md`, Phase E.
+
+**Phase E three-seed comparison.** Values are macro-F-PN.
+
+| View | Baseline | Mean pooling | Richer head |
+|---|---:|---:|---:|
+| Best-checkpoint three-seed mean | 0.708601 | 0.714352 | 0.715321 |
+| Held-out seeds 43/44, best checkpoint | 0.707494 | 0.711082 | 0.708966 |
+| Last-epoch three-seed mean | 0.698952 | 0.691747 | 0.697547 |
+
+The best-view mean favours both candidates slightly, but the advantage disappears in the last-epoch view. The held-out-seed comparison used to choose `mean_pooling` is within noise, and the three-seed mean is actually highest for `richer_head`. This is a post-hoc, small-sample selection. Source: `results/bonus/phase_e/phase_e_rerun_summary.md`.
+
+**Phase F guarded test.** Six runs (baseline and mean pooling, seeds 42/43/44) were evaluated once each. Preflight passed with 0 differing validation predictions and a macro-F-PN difference of `0.0` for every run.
+
+| Method | Accuracy | Weighted F1 | Macro F-PN | Macro F1 (3-class) |
+|---|---:|---:|---:|---:|
+| Baseline, three-seed mean | 68.47% | 68.14% | 70.75% ± 0.51 pp | 63.71% |
+| Mean pooling, three-seed mean | 67.62% | 67.66% | 70.08% ± 2.34 pp | 63.84% |
+
+Per-seed test macro-F-PN was baseline `70.30 / 70.64 / 71.30` and mean pooling `71.75 / 67.41 / 71.08` for seeds 42/43/44. The sign flips by seed; seed 43 is a low mean-pooling outlier. Phase G's paired bootstrap for the seed-mean F-PN difference is `−0.0067` with 95% interval `[−0.0136, +0.0004]`, and the accuracy difference is `−0.0084` with interval `[−0.0152, −0.0017]`. The validation gain did not carry to test. Source: `results/bonus/phase_f/phase_f_test_summary.md`; `results/bonus/phase_g/phase_g_tables.md`; `results/bonus/phase_g/paired_tests.csv`.
+
+**Notebook 09 second-phase screen.** Notebook 09 ran 17 non-smoke full runs. All 17 ended under its four-epochs-without-improvement rule, not at the planned 10 epochs. The three-seed groups are the base model and large Twitter AraBERT + emoji + FGM.
+
+| Model / ensemble | Seeds / membership | Validation macro-F-PN | Test macro-F-PN | Test accuracy | Source |
+|---|---|---:|---:|---:|---|
+| Base | 42/43/44 | 0.707246 ± 0.003886 | 0.719208 | 69.56% | `test_report.json`, `base_seed_mean` |
+| Large Twitter + emoji + FGM | 42/43/44 | 0.731361 ± 0.010301 | 0.741567 | 70.71% | `test_report.json`, `large_twitter_emoji+fgm_seed_mean` |
+| FGM winner ensemble | FGM, seeds 42/43/44 | — | 0.748321 | 71.40% | `test_report.json`, `winner_ensemble` |
+| Diverse ensemble | top three backbones, seed 42 each | — | 0.756127 | 71.90% | `test_report.json`, `diverse_ensemble` |
+
+The validation comparison suggests the large Twitter + emoji + FGM configuration is stronger than the notebook 09 base configuration. The test numbers are higher again, but they come from a **second use of the test set**, after an adaptive, mostly single-seed screen; the ensembles are secondary aggregates, not independent confirmations. The diverse ensemble is the numerically highest row but has the weakest selection story. Source: `results/bonus/enhancement/BONUS_FULL_REPORT.md` §5–§6; `results/bonus/enhancement/test_report.json`.
+
+### 8.6 Negative and failed experiments
+
+- **Class-weighted CE:** `+0.0019` macro-F-PN over the seed-42 baseline, dropped after one seed.
+- **Focal loss:** `−0.0021`, dropped after one seed.
+- **Layer-wise LR decay:** `−0.0049`, dropped after one seed.
+- **Mean pooling:** best-view three-seed mean `+0.0058` over baseline, but last-epoch mean `−0.0072` and Phase F test mean `−0.0067`; no robust gain.
+- **Richer head:** best-view three-seed mean `+0.0067`, but held-out seeds 43/44 barely differ from baseline and it was never test-evaluated; the extra capacity did not establish a benefit.
+- **Notebook 09 scheduler:** seed-42 validation macro-F-PN `0.7267` vs `0.7401` for the starting run; dropped.
+- **Notebook 09 R-Drop:** `0.7305`; below the starting run.
+- **Notebook 09 multitask:** `0.7402` vs `0.7401`; effectively no change.
+- **Notebook 09 combined (FGM + multitask):** `0.7358` vs `0.7426` for FGM alone; dropped.
+- **Notebook 09 mean pooling:** `0.7327`; below the starting large-Twitter+emoji run.
+- **EM prior adjustment:** lowered every ensemble. Base ensemble F-PN fell from `0.727211` to `0.702353`; FGM winner ensemble from `0.748321` to `0.733439`; diverse ensemble from `0.756127` to `0.727911`. The adjustment is transductive by construction and is descriptive only.
+- **Large-model collapse:** the earlier large run collapsed in all three seeds at various points (the local seed-42 history has macro-F-PN `0.0` for all 10 epochs; the local seed-43 and seed-44 histories collapse after their first useful epoch). In the rerun, seed 44 remained stable through epoch 4 and then collapsed at epoch 5. Best-checkpoint selection salvaged a usable checkpoint but cannot recover the lost epochs. Source: `checkpoints/bonus/repro_arabertv02_large_seed*/history.csv`; notebook 04 cell 17 output; `results/bonus/enhancement/BONUS_FULL_REPORT.md` §8.
+
+### 8.7 Limitations, deviations, and test-order disclosure
+
+- **Split mismatch:** the frozen validation class counts differ from the paper's; the paper may not have stratified on sentiment, but that remains an inference. Validation metrics are therefore not computed on identical class proportions.
+- **Preprocessing deviations:** no Farasa; conventional email/mention placeholder mapping rather than the paper's apparently swapped prose; replacements before whitespace insertion; a narrower whitespace-insertion rule; added tashkeel/tatweel stripping, selective NFKC, slash replacement, and Fitzpatrick-modifier removal. These are documented and applied identically to all models.
+- **Training deviations:** seeds were not specified by the paper; the large run added gradient clipping `1.0`; no scheduler, warmup, weight decay, or mixed precision was used in the Phase E configs. Some runs had mixed CPU/GPU hardware: baseline seed 43 trained epochs 1–8 on CPU and 9–10 on GPU after a resume, and baseline seed 42's device was not recorded. The hardware effect is unmeasured.
+- **Validation contamination:** 13 validation texts also occur in the training split, 6 with different labels; 56 duplicate train rows and 40 rows in 20 conflicting-text groups remain. This can make validation slightly optimistic.
+- **Small samples and adaptive rules:** most notebook 09 variants have one seed; the Phase E success rule was relaxed after results were visible; candidate choice was post hoc; the strict-SD secondary check labels both finalists `no_reliable_gain`. No claim of a statistically significant general improvement is supported.
+- **Test reuse:** Phase F used the test set once for each of six runs. Notebook 09 then scored the test set again for its candidate set and ensembles. Notebook 04's large-model cell also scores test. These are not independent evaluations, and the later scores are exploratory/selection-biased if used to choose a model or headline.
+- **Test-order flag:** notebook 04's markdown says "Keep `CONFIRM_TEST = False` until every choice in notebook 09 is final, so these scores cannot steer it." The committed cell now has `CONFIRM_TEST = True`, and cell 21 contains saved test output. The files do not establish that the large test scoring happened after notebook 09's choices were frozen. Treat the large test row as descriptive, not as a clean pre-registered result.
+- **Notebook 10 status:** the ArSAS enhancement notebook is a separate, later workflow and was still running at the time of this report; its results are intentionally left as `TODO` in §8.8.
+
+### 8.8 ArSAS Enhancement (notebook 10) — separate from ArSarcasm-v2
+
+> **Dataset boundary.** This subsection is **ArSAS only**. Its numbers must not be compared with, or inserted into, the ArSarcasm-v2 tables above. The two datasets have different labels, splits, and class distributions.
+
+- **Goal:** port the notebook 09 enhancement design to the team's ArSAS splits and test whether backbone, preprocessing, and technique changes improve on the team's existing ArSAS AraBERT baseline.
+- **Reference baseline:** the team's `AraBERTv0.2-base` ArSAS test result — accuracy `83.35%`, macro F1 `82.03%`, weighted F1 `83.17%` — from `results/evaluation_metrics.json` and §5 above. This is an ArSAS target only; it has no connection to the ArSarcasm-v2 paper rows.
+- **Data:** `18,253` cleaned ArSAS tweets, split `14,601` train / `1,826` validation / `1,826` test, stratified `80/10/10` with seed `42`; class proportions are stable at roughly `39.33% Negative`, `37.05% Neutral`, `23.62% Positive`. ArSAS has no sarcasm or dialect labels, so the speech-act label is used as the auxiliary task. Source: `data/processed/arsas_clean.csv`; `data/splits/train.csv`, `val.csv`, `test.csv`; `notebooks/bonus/10_arsas_enhancement.ipynb`, data cells.
+- **Method:** staged screen on seed 42, then confirmation on seeds 42/43/44; base config is `aubmindlab/bert-base-arabertv02`, raw text, batch `16`, learning rate `1e-5`, `10` epochs, max length `256`. Stage 1 varies preprocessing (`raw`, `frozen`, `emoji`) and backbone (base, Twitter AraBERT, MARBERTv2, large, large Twitter); Stage 2 screens scheduler, mean pooling, multitask, FGM, and R-Drop; the winner is confirmed across seeds and then evaluated on test once. Selection uses **validation macro F1**, not ArSarcasm-v2's macro-F-PN.
+- **Decision rule (fixed before running):** the winner is adopted only if its mean validation macro F1 over seeds 43 and 44 is higher than the baseline's mean on the same seeds. Source: notebook 10 markdown cell 0.
+- **Disclosures from the executed run variant:** FGM was stopped after 2 epochs; the combined FGM + multitask run was skipped because of compute limits; early-stopping patience was reduced from `4` to `2` for the winner seeds 43 and 44. The final committed notebook draft still shows patience `4` and includes FGM, while the executed scratch copy has `PATIENCE = 2` and the comment "Load finished runs only; FGM and the combined run were dropped." The report therefore treats the scratch copy as the record of what actually ran. Sources: `~/Downloads/10-enhance.ipynb`; `~/Downloads/10-enhance (1).ipynb`; `notebooks/bonus/10_arsas_enhancement.ipynb`, cells 9 and 13.
+
+**ArSAS results (pending — do not fill with scratch numbers):**
+
+| Run | Validation macro F1 | Test accuracy | Test macro F1 | Test F-PN |
+|---|---:|---:|---:|---:|
+| Baseline, seeds 42/43/44 | `TODO: mean ± SD` | `TODO` | `TODO` | `TODO` |
+| Winner, seeds 42/43/44 | `TODO: mean ± SD` | `TODO` | `TODO` | `TODO` |
+| Winner ensemble | — | `TODO` | `TODO` | `TODO` |
+| Diverse ensemble | — | `TODO` | `TODO` | `TODO` |
+
+The notebook's test cell currently has `CONFIRM_TEST = False` and no saved test report, so no ArSAS test result is claimed here. Validation and test values must be filled from the finished `results/enhancement_arsas/*.json` and `test_report.json` after the run completes; they must not be copied from the partial scratch outputs.
