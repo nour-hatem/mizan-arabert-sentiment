@@ -1,6 +1,7 @@
 torch
-transformers
+transformers>=4.44,<5
 pandas
 scikit-learn
 numpy
+matplotlib
 pyyaml
