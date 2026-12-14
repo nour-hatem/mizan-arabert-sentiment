@@ -1,0 +1,44 @@
+{
+  "config": {
+    "data": {
+      "train_file": "data/splits/arsarcasm_v2/train.csv",
+      "validation_file": "data/splits/arsarcasm_v2/validation.csv"
+    },
+    "model": {
+      "architecture": "sequence_classification",
+      "loss": "cross_entropy",
+      "name": "aubmindlab/bert-large-arabertv02",
+      "num_labels": 3
+    },
+    "paths": {
+      "output_dir": "checkpoints/bonus/repro_arabertv02_large_seed42",
+      "smoke_output_dir": "checkpoints/bonus/repro_arabertv02_base/smoke"
+    },
+    "training": {
+      "batch_size": 4,
+      "epochs": 10,
+      "max_length": 256,
+      "mixed_precision": false,
+      "optimizer": {
+        "epsilon": 1e-08,
+        "learning_rate": 1e-05,
+        "name": "Adam",
+        "weight_decay": 0.0
+      },
+      "scheduler": null,
+      "seed": 42,
+      "warmup_steps": 0
+    }
+  },
+  "git_commit_hash": "148a80c1b20f2a3d82bf7c9943ff0c377b0498ec",
+  "resolved": {
+    "device": "cuda",
+    "epochs": 10,
+    "max_train_samples": null,
+    "max_validation_samples": null,
+    "output_dir": "/content/drive/MyDrive/mizan-arabert-sentiment/checkpoints/bonus/repro_arabertv02_large_seed42",
+    "seed": 42,
+    "train_csv": "/content/drive/MyDrive/mizan-arabert-sentiment/data/splits/arsarcasm_v2/train.csv",
+    "validation_csv": "/content/drive/MyDrive/mizan-arabert-sentiment/data/splits/arsarcasm_v2/validation.csv"
+  }
+}

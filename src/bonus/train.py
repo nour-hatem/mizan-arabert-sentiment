@@ -314,6 +314,9 @@ def run_training(
         weight_decay=float(optimizer_cfg["weight_decay"]),
     )
     mixed_precision = bool(train_cfg.get("mixed_precision", False))
+    max_grad_norm = train_cfg.get("max_grad_norm")
+    if max_grad_norm is not None:
+        max_grad_norm = float(max_grad_norm)
     bundle.loss_fn = bundle.loss_fn.to(selected_device)
     scaler = torch.cuda.amp.GradScaler(enabled=mixed_precision and selected_device.type == "cuda")
 
@@ -352,6 +355,10 @@ def run_training(
                 output = model(**batch)
                 loss = bundle.loss_fn(output.logits, labels)
             scaler.scale(loss).backward()
+            if max_grad_norm is not None:
+                # Unscale first so the clip threshold applies to the true gradients under fp16.
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
             scaler.step(optimizer)
             scaler.update()
             train_loss_sum += float(loss.detach()) * labels.size(0)
