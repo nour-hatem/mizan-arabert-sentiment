@@ -1,0 +1,74 @@
+{
+  "config": {
+    "name": "large",
+    "model": "aubmindlab/bert-large-arabertv02",
+    "prep": "raw",
+    "batch": 16,
+    "lr": 1e-05,
+    "epochs": 10,
+    "wd": 0.0,
+    "warmup": 0.0,
+    "pool": "pooler",
+    "multitask": false,
+    "fgm": false,
+    "rdrop": false
+  },
+  "seed": 42,
+  "best_epoch": 1,
+  "best": {
+    "epoch": 1,
+    "f_pn": 0.2849025974025974,
+    "accuracy": 0.41,
+    "weighted_f1": 0.4001642857142857,
+    "macro_f1": 0.36326839826839824,
+    "f1_neg": 0.4107142857142857,
+    "f1_neu": 0.52,
+    "f1_pos": 0.1590909090909091,
+    "confusion": [
+      [
+        23,
+        35,
+        16
+      ],
+      [
+        9,
+        52,
+        21
+      ],
+      [
+        6,
+        31,
+        7
+      ]
+    ]
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "f_pn": 0.2849025974025974,
+      "accuracy": 0.41,
+      "weighted_f1": 0.4001642857142857,
+      "macro_f1": 0.36326839826839824,
+      "f1_neg": 0.4107142857142857,
+      "f1_neu": 0.52,
+      "f1_pos": 0.1590909090909091,
+      "confusion": [
+        [
+          23,
+          35,
+          16
+        ],
+        [
+          9,
+          52,
+          21
+        ],
+        [
+          6,
+          31,
+          7
+        ]
+      ]
+    }
+  ]
+}

@@ -12,3 +12,6 @@ venv/
 wandb/
 results/arabert_model/ 
 results/arabert_model/ 
+
+# Smoke-run outputs
+results/bonus/**/*_smoke*

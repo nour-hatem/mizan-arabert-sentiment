@@ -1,0 +1,5 @@
+,accuracy,weighted_f1,f_pn
+our base,74.5,74.49,70.86
+our large,65.05,59.3,46.86
+paper base,74.98,74.9,
+paper large,76.41,76.2,
