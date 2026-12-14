@@ -1,5 +1,6 @@
 torch
 transformers>=4.44,<5
+h5py
 tensorflow
 tf-keras
 datasets
