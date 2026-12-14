@@ -1,0 +1,74 @@
+{
+  "config": {
+    "name": "twitter_emoji",
+    "model": "aubmindlab/bert-base-arabertv02-twitter",
+    "prep": "emoji",
+    "batch": 16,
+    "lr": 1e-05,
+    "epochs": 10,
+    "wd": 0.0,
+    "warmup": 0.0,
+    "pool": "cls",
+    "multitask": false,
+    "fgm": false,
+    "rdrop": false
+  },
+  "seed": 42,
+  "best_epoch": 1,
+  "best": {
+    "epoch": 1,
+    "f_pn": 0.38053763440860217,
+    "accuracy": 0.54,
+    "weighted_f1": 0.517692597787128,
+    "macro_f1": 0.48235520232715184,
+    "f1_neg": 0.46,
+    "f1_neu": 0.6859903381642513,
+    "f1_pos": 0.3010752688172043,
+    "confusion": [
+      [
+        23,
+        27,
+        24
+      ],
+      [
+        0,
+        71,
+        11
+      ],
+      [
+        3,
+        27,
+        14
+      ]
+    ]
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "f_pn": 0.38053763440860217,
+      "accuracy": 0.54,
+      "weighted_f1": 0.517692597787128,
+      "macro_f1": 0.48235520232715184,
+      "f1_neg": 0.46,
+      "f1_neu": 0.6859903381642513,
+      "f1_pos": 0.3010752688172043,
+      "confusion": [
+        [
+          23,
+          27,
+          24
+        ],
+        [
+          0,
+          71,
+          11
+        ],
+        [
+          3,
+          27,
+          14
+        ]
+      ]
+    }
+  ]
+}
