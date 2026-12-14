@@ -22,7 +22,6 @@ Sizes are bytes. `__pycache__` is untracked and ignored by Git.
 ```text
 src/bonus/
   15549  aggregate.py
-  42118  ASSUMPTIONS.md
    6010  data.py
   13052  eda.py
   15720  enhancement_aggregate.py
@@ -1263,7 +1262,7 @@ Exact string equality on the preprocessed split text.
 
 The raw training portion has 49 duplicate `tweet` rows; preprocessing raises
 the duplicate count to 56 because cleaning maps some distinct raw strings to
-the same text. `ASSUMPTIONS.md` records 25 repeated training tweets with
+the same text. The Phase A EDA records 25 repeated training tweets with
 conflicting sentiment labels covering 50 rows in the full raw training file.
 After the split, 20 conflicting texts (40 rows) remain in train and
 validation has none; the other 5 conflicts were split across train and
@@ -1286,9 +1285,9 @@ selection.
 
 ---
 
-## 7. Relevant `ASSUMPTIONS.md` points and experiment risks
+## 7. Relevant Phase A–F decisions and experiment risks
 
-The full file is `src/bonus/ASSUMPTIONS.md`. The points most relevant to a new
+The points most relevant to a new
 sentiment-enhancement phase are:
 
 ### 7.1 Frozen decisions

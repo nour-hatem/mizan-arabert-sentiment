@@ -1,5 +1,7 @@
 torch
-transformers
+transformers>=4.44,<5
+tensorflow
+tf-keras
 datasets
 scikit-learn
 pandas
