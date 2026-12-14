@@ -52,7 +52,7 @@ In `src/data/clean_data.py` (which produced `data/processed/arsas_clean.csv`), p
 
 #### A. Paper Re-implementation — `AraBERTv0.2-base` (`TFBertForSequenceClassification`)
 
-Source: `notebooks/02_arabert_training.ipynb` Cell 4 (`model.summary()`) and `results/arabert_model/config.json`. *(Deviation: the paper submitted `AraBERTv0.2-large` after comparing 8 models on validation; we implemented `AraBERTv0.2-base`. The rationale was not documented. Possible effect: the smaller model may understate the accuracy and F1 achievable with the paper's large model; this effect was not measured.)*
+Source: `notebooks/02_arabert_training.ipynb` Cell 4 saved `model.summary()` output (`TFBertMainLayer` 135,193,344 params + `Dropout` 0 + `Dense(3)` classifier 2,307 params = 135,195,651 total). *(Deviation: the paper submitted `AraBERTv0.2-large` after comparing 8 models on validation; we implemented `AraBERTv0.2-base`. The rationale was not documented. Possible effect: the smaller model may understate the accuracy and F1 achievable with the paper's large model; this effect was not measured.)*
 
 ```mermaid
 flowchart LR
@@ -161,14 +161,16 @@ Rows = true label (`Negative`, `Neutral`, `Positive`); Columns = predicted label
 
 ## 7. What Each Member Did
 
-Based on commits reachable on `main` (`eff293b` to `7db2a95`); bonus-track work is summarized in §8.
+Based on commits reachable on `main` (`eff293b` to `828a5ec`); bonus-track work is summarized in §8.
+
+**Bonus-track attribution.** According to git history, the bonus track (§8) was authored entirely by **Nour Hatem** (`nour-hatem` / `Nour Hatem`): every commit touching `src/bonus/`, `configs/bonus/`, `notebooks/bonus/`, and `results/bonus/` carries that author. Representative commits are `ee36b90` (bonus scaffold), `96f9303` and `aa17f21` (Phase A/B), `b981c05` (Phase C pipeline), `36907cd` (Phase D), `a6832ff` (Phase E), `5e89f37` (Phase F), `7b65c73` (Phase G), `a0081f5` (notebook 09), `0bb476a` (notebook 10), and `0ab5138` (tracked histories/config snapshots); the bonus report/doc commits (`4b81d5d`, `9181c8f`, `5d23936`, `ec18891`, `2ad0ccb`) are also by Nour Hatem.
 
 - **Nour Hatem (`nour-hatem`)**: Initialized repository skeleton, `.gitignore`, and `requirements.txt` (`eff293b`, `d376091`), and created/merged `src/bonus/`, `configs/bonus/`, `notebooks/bonus/01`–`08`, `data/splits/arsarcasm_v2/`, and `results/bonus/` via PR #1 (`1408a0e`).
 - **Ali Hassan (`3li7ssan808`)**: Implemented ArSAS loading, cleaning, and stratified splitting (`src/data/`, `data/processed/arsas_clean.csv`, `data/splits/`, `configs/class_weights.json`, conflict/duplicate logs; `c823be1`).
 - **Ali Tarek (`Alitarek3102005`)**: Fine-tuned `AraBERTv0.2-base` on ArSAS and saved history and curves (`notebooks/02_arabert_training.ipynb`, `results/arabert_history.json`, `results/arabert_curves.png`; `44ab014`).
 - **Abdallah Adham (`Abda11ah255`)**: Trained the `LSTM(64)` baseline on ArSAS and saved history and curves (`notebooks/train_baseline.ipynb`, `results/baseline_history.json`, `results/baseline_curves.png`; `2b56022`, `3c3647b`; model weights also on unmerged `origin/member3-baseline` `1963a94`).
 - **Amr Soliman (`Zako10`)**: Ran ArSAS test-set evaluation and generated metrics, predictions, confusion matrices, and ROC/PR curves (`notebooks/ArSAS_Evaluation.ipynb`, `results/baseline_lstm_model.keras`, `results/evaluation_metrics.json`, `results/test_predictions.csv`, `results/confusion_matrices.png`, `results/roc_pr_curves.png`; `2b9cf3e`).
-- **Omar Gaber (`Omargabergad` / `omargaber`)**: Built the Gradio demo app, demo screenshots, and initial `README.md` via PRs #2–#4 (`app/app.py`, `.gitignore`, `README.md`, `assets/demo_*.png`; `fde5410`–`cf1c157`).
+- **Omar Gaber (`Omargabergad` / `omargaber`)**: Built the initial Gradio demo app, demo screenshots, and initial `README.md` via PRs #2–#4 (`app/app.py`, `.gitignore`, `README.md`, `assets/demo_*.png`; `fde5410`–`cf1c157`). The current app is **multi-model**: it serves three selectable checkpoints — the ArSAS winner, the ArSarcasm-v2 winner, and the team TensorFlow AraBERT — and keeps only one loaded at a time (`app/app.py`, `app/model_registry.py`); the multi-model registry and parity checks were added in `828a5ec` (Nour Hatem).
 
 ---
 
@@ -296,7 +298,7 @@ The validation comparison suggests the large Twitter + emoji + FGM configuration
 - **Notebook 09 combined (ArSarcasm-v2; FGM + multitask):** `0.7358` vs `0.7426` for FGM alone; dropped.
 - **Notebook 09 mean pooling:** `0.7327`; below the starting large-Twitter+emoji run.
 - **EM prior adjustment:** lowered every ensemble. Base ensemble F-PN fell from `0.727211` to `0.702353`; FGM winner ensemble from `0.748321` to `0.733439`; diverse ensemble from `0.756127` to `0.727911`. The adjustment is transductive by construction and is descriptive only.
-- **Large-model collapse:** the earlier large run collapsed in all three seeds at various points (the local seed-42 history has macro-F-PN `0.0` for all 10 epochs; the local seed-43 and seed-44 histories collapse after their first useful epoch). In the rerun, seed 44 remained stable through epoch 4 and then collapsed at epoch 5. Best-checkpoint selection salvaged a usable checkpoint but cannot recover the lost epochs. Source: `checkpoints/bonus/repro_arabertv02_large_seed*/history.csv`; notebook 04 cell 17 output; `results/bonus/enhancement/BONUS_FULL_REPORT.md` §8.
+- **Large-model collapse:** the earlier large run collapsed in all three seeds at various points (the saved seed-42 history has macro-F-PN `0.0` for all 10 epochs; the seed-43 and seed-44 histories collapse after their first useful epoch). In the rerun, seed 44 remained stable through epoch 4 and then collapsed at epoch 5. Best-checkpoint selection salvaged a usable checkpoint but cannot recover the lost epochs. Source: `results/bonus/histories/repro_arabertv02_large_collapsed_seed{42,43,44}/history.csv`; notebook 04 cell 17 output (rerun); `results/bonus/enhancement/BONUS_FULL_REPORT.md` §8.
 
 ### 8.7 Limitations, deviations, and test-order disclosure
 

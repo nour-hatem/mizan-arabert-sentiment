@@ -1,6 +1,6 @@
 # Mizan — Arabic Sentiment Analysis with AraBERT
 
-An end-to-end Deep Learning project for **Arabic Sentiment Analysis** on Twitter data, re-implementing **AraBERT v0.2** (`aubmindlab/bert-base-arabertv02`) from Wadhawan (2021) alongside a unidirectional **`LSTM(64)`** baseline model on the **ArSAS** dataset, plus an interactive **Gradio** demo application.
+An end-to-end Deep Learning project for **Arabic Sentiment Analysis** on Twitter data, re-implementing **AraBERT v0.2** (`aubmindlab/bert-base-arabertv02`) from Wadhawan (2021) alongside a unidirectional **`LSTM(64)`** baseline model on the **ArSAS** dataset, plus a **multi-model Gradio** demo app that serves three selectable checkpoints (team AraBERT, ArSAS winner, and ArSarcasm-v2 winner).
 
 ---
 
@@ -17,7 +17,9 @@ An end-to-end Deep Learning project for **Arabic Sentiment Analysis** on Twitter
 ```text
 mizan-arabert-sentiment/
 ├── app/
-│   └── app.py                  # Interactive Gradio demo web application
+│   ├── app.py                  # Multi-model Gradio demo web application
+│   ├── model_registry.py       # Checkpoint registry, exact preprocessing, and loaders
+│   └── verify_models.py        # Load and parity checks for every app checkpoint
 ├── assets/                     # Demo UI screenshots
 ├── configs/
 │   ├── bonus/                  # Bonus experiment YAML configurations
@@ -83,7 +85,7 @@ mizan-arabert-sentiment/
    pip install -r requirements.txt
    ```
 
-   > **Note:** `transformers>=4.44,<5` is bounded below `5.0` because `TFAutoModelForSequenceClassification` used by `notebooks/02_arabert_training.ipynb`, `notebooks/ArSAS_Evaluation.ipynb`, and `app/app.py` was removed in `transformers>=5`. For the PyTorch-only modules under `src/bonus/`, `pip install -r requirements-bonus.txt` can be used instead.
+   > **Note:** `transformers>=4.44,<5` is bounded below `5.0` because `TFAutoModelForSequenceClassification`, used by `notebooks/02_arabert_training.ipynb` and `notebooks/ArSAS_Evaluation.ipynb`, was removed in `transformers>=5`. The app uses the PyTorch `transformers` classes in `app/model_registry.py`. For the PyTorch-only modules under `src/bonus/`, `pip install -r requirements-bonus.txt` can be used instead.
 
 ---
 
@@ -110,12 +112,22 @@ python src/data/split_data.py
 
 Run `notebooks/ArSAS_Evaluation.ipynb` (executed on Google Colab GPU) with `results/baseline_lstm_model.keras`, the saved `results/arabert_model/` files, `data/splits/val.csv`, and `data/splits/test.csv`. This outputs `results/evaluation_metrics.json`, `results/test_predictions.csv`, `results/confusion_matrices.png`, and `results/roc_pr_curves.png`.
 
-### 4. Interactive Gradio Demo App
+### 4. Interactive Gradio Demo App (multi-model)
 
-> **Important:** The fine-tuned TensorFlow AraBERT model directory (`results/arabert_model/`) is excluded from Git via `.gitignore` and is **not** included in the repository. Before starting the demo app, you must place the trained model and tokenizer files (`config.json`, `tf_model.h5`, `tokenizer.json`, `tokenizer_config.json`, `special_tokens_map.json`, `vocab.txt`) inside `results/arabert_model/`.
+The app is **multi-model**: choose one of three checkpoints from the **Model** dropdown. Only the selected checkpoint stays in memory, and the app reads saved metrics from tracked result files; it never trains or scores a test set. The weight files are excluded from Git and must be placed as follows from the repository root:
 
-Launch the Gradio interface from the repository root:
+| App entry | Model | Place weights at | Additional files |
+|---|---|---|---|
+| `ArSAS` | `large_twitter_emoji+rdrop` (seed 42, PyTorch) | `~/mizan-models/arsas/best.pt` | None; config/tokenizer are loaded from `aubmindlab/bert-large-arabertv02-twitter` |
+| `ArSarcasm-v2` | `large_twitter_emoji+fgm` (seed 42, PyTorch) | `~/mizan-models/arsarcasm/best.pt` | None; config/tokenizer are loaded from `aubmindlab/bert-large-arabertv02-twitter` |
+| `Team AraBERT` | `AraBERTv0.2-base` (TensorFlow) | `results/arabert_model/tf_model.h5` | `config.json`, `tokenizer.json`, `tokenizer_config.json`, `special_tokens_map.json`, and `vocab.txt` in `results/arabert_model/` |
+
+The `results/arabert_model/` directory is excluded from Git via `.gitignore`. The two `.pt` checkpoints are FP16 state dictionaries and are cast to FP32 for CPU inference; the TensorFlow HDF5 file is converted to the matching PyTorch BERT module at load time.
+
+Launch the interface from the repository root:
 
 ```bash
 python app/app.py
 ```
+
+Optional: run `python app/verify_models.py` to load all three checkpoints and check them against their saved prediction files.
